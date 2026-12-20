@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=faderd
+GenericName=Hardware Mixer
+Comment=Assign apps to your slider box
+Exec=@BIN@ open
+Icon=faderd
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=deej;mixer;volume;slider;fader;audio;
+StartupNotify=false

@@ -1,0 +1,16 @@
+[Unit]
+Description=faderd hardware volume mixer
+After=@TARGET@ pipewire-pulse.service
+Wants=pipewire-pulse.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/faderd
+# "Quit" in the tray exits cleanly and stays stopped; crashes restart.
+# A missing or silent Arduino doesn't exit at all: faderd keeps retrying.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=@TARGET@

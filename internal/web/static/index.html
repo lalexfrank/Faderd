@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>faderd</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>faderd</span></div>
+  <div class="status" id="status" aria-live="polite"></div>
+</header>
+
+<div class="banner" id="offline" hidden>Lost connection to faderd. Retrying…</div>
+<div class="notice" id="serial-notice" hidden></div>
+
+<main>
+  <section class="sliders" id="sliders" aria-label="Sliders"></section>
+
+  <details class="panel" id="streams-panel">
+    <summary><span>Audio streams</span><span class="count" id="stream-count"></span></summary>
+    <p class="hint">Everything currently playing, and which slider controls it. Useful for checking a match or finding a process name.</p>
+    <div class="table-wrap">
+      <table class="streams">
+        <thead><tr><th>Stream</th><th>Process</th><th>PID</th><th>Steam</th><th>App unit</th><th>Slider</th></tr></thead>
+        <tbody id="streams"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details class="panel" id="hw-panel">
+    <summary><span>Hardware &amp; settings</span></summary>
+    <form id="hw" class="hw">
+      <label>Serial port <input name="port" list="port-list" autocomplete="off" spellcheck="false"></label>
+      <datalist id="port-list"></datalist>
+      <label>Baud rate
+        <select name="baud">
+          <option>9600</option><option>19200</option><option>38400</option>
+          <option>57600</option><option>115200</option><option>230400</option>
+        </select>
+      </label>
+      <label>Max ADC value <input name="adc_max" type="number" min="1" max="65535"></label>
+      <label>Noise reduction
+        <select name="noise">
+          <option value="low">Low (most responsive)</option>
+          <option value="default">Default</option>
+          <option value="high">High (for jittery pots)</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="invert"> Invert sliders</label>
+      <label class="wide">Browser command for this window <input name="browser" placeholder="auto: Brave, Chrome or Chromium app window" autocomplete="off" spellcheck="false"></label>
+      <div class="form-actions"><button type="submit" class="primary">Save settings</button></div>
+    </form>
+  </details>
+</main>
+
+<dialog id="picker" aria-labelledby="picker-title">
+  <form method="dialog" class="picker">
+    <header>
+      <h2 id="picker-title">Slider</h2>
+      <button class="icon-btn" value="close" aria-label="Close">✕</button>
+    </header>
+    <div class="picker-body">
+      <h3>Special</h3>
+      <div class="specials" id="specials"></div>
+
+      <div class="apps-head">
+        <h3>Installed apps</h3>
+        <input type="search" id="app-search" placeholder="Search apps" autocomplete="off">
+        <label class="check small"><input type="checkbox" id="show-all"> Show all apps</label>
+        <button type="button" class="icon-btn" id="rescan" title="Rescan installed apps" aria-label="Rescan installed apps">↻</button>
+      </div>
+      <div class="app-grid" id="app-grid"></div>
+
+      <h3>By process name</h3>
+      <div class="custom">
+        <input id="proc-name" placeholder="e.g. wine64-preloader or mpv" autocomplete="off" spellcheck="false">
+        <button type="button" id="proc-add">Add</button>
+      </div>
+    </div>
+    <footer><button class="primary" value="done">Done</button></footer>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

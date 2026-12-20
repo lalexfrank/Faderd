@@ -1,0 +1,207 @@
+package mixer
+
+import (
+	"regexp"
+	"strings"
+
+	"faderd/internal/apps"
+	"faderd/internal/audio"
+	"faderd/internal/config"
+	"faderd/internal/focus"
+	"faderd/internal/procinfo"
+)
+
+// Procs is the subset of procinfo.Reader matching needs (faked in tests).
+type Procs interface {
+	Get(pid int) *procinfo.Info
+	SteamAppID(pid int) string
+	IsAncestor(anc, pid int) bool
+	Names(pid int) []string
+}
+
+// Apps is the subset of apps.Index matching needs.
+type Apps interface {
+	Get(id string) *apps.App
+}
+
+// Identity is everything known about who owns a stream.
+type Identity struct {
+	PID        int
+	Names      []string // lowercased binary/app/process names, also without ".exe"
+	Unit       string   // desktop app unit from the cgroup
+	SteamAppID string
+}
+
+func identify(s audio.Stream, p Procs) *Identity {
+	id := &Identity{PID: s.PID}
+	add := func(n string) {
+		n = strings.ToLower(strings.TrimSpace(n))
+		for _, v := range []string{n, strings.TrimSuffix(n, ".exe")} {
+			if v != "" && !has(id.Names, v) {
+				id.Names = append(id.Names, v)
+			}
+		}
+	}
+	add(s.Binary)
+	add(s.AppName)
+	add(s.AppID)
+	if s.PID > 0 {
+		for _, n := range p.Names(s.PID) {
+			add(n)
+		}
+		if info := p.Get(s.PID); info != nil {
+			id.Unit = info.Unit
+		}
+		id.SteamAppID = p.SteamAppID(s.PID)
+	}
+	return id
+}
+
+func has(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// unitHasApp reports whether a systemd app unit belongs to the given desktop
+// id, e.g. "app-flatpak-com.spotify.Client-1234.scope" or
+// "app-brave-browser@ab12.service".
+func unitHasApp(unit, appID string) bool {
+	if unit == "" || appID == "" {
+		return false
+	}
+	for _, suffix := range []string{"@", "-", ".service", ".scope"} {
+		if strings.Contains(unit, "-"+appID+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchApp decides whether a stream belongs to an installed app.
+func matchApp(app *apps.App, id *Identity) bool {
+	if app == nil {
+		return false
+	}
+	// Steam games are matched by AppID only, both ways: a game shortcut never
+	// grabs non-game audio, and game audio never falls to the Steam client
+	// (whose cgroup every game inherits).
+	if id.SteamAppID != "" || app.SteamAppID != "" {
+		return id.SteamAppID != "" && id.SteamAppID == app.SteamAppID
+	}
+	if unitHasApp(id.Unit, app.ID) || (app.Flatpak != "" && unitHasApp(id.Unit, app.Flatpak)) {
+		return true
+	}
+	if app.Flatpak != "" && has(id.Names, strings.ToLower(app.Flatpak)) {
+		return true
+	}
+	for _, b := range app.Binaries {
+		if has(id.Names, b) {
+			return true
+		}
+	}
+	if app.WMClass != "" && has(id.Names, app.WMClass) {
+		return true
+	}
+	// last segment of reverse-DNS ids: org.kde.elisa -> elisa
+	if i := strings.LastIndexByte(app.ID, '.'); i >= 0 && i+1 < len(app.ID) {
+		if has(id.Names, strings.ToLower(app.ID[i+1:])) {
+			return true
+		}
+	} else if has(id.Names, strings.ToLower(app.ID)) {
+		return true
+	}
+	return false
+}
+
+func matchProc(name string, id *Identity) bool {
+	name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+	return name != "" && has(id.Names, name)
+}
+
+var steamAppClass = regexp.MustCompile(`^steam_app_(\d+)$`)
+
+// matchFocused decides whether a stream belongs to the focused window's app.
+func matchFocused(w focus.Window, id *Identity, p Procs, ix Apps) bool {
+	winSteam := ""
+	if m := steamAppClass.FindStringSubmatch(strings.ToLower(w.Class)); m != nil && m[1] != "0" {
+		winSteam = m[1]
+	} else if w.PID > 0 {
+		winSteam = p.SteamAppID(w.PID)
+	}
+	if winSteam != "" || id.SteamAppID != "" {
+		return winSteam != "" && winSteam == id.SteamAppID
+	}
+	if w.PID > 0 && id.PID > 0 {
+		if w.PID == id.PID || p.IsAncestor(w.PID, id.PID) || p.IsAncestor(id.PID, w.PID) {
+			return true
+		}
+		if info := p.Get(w.PID); info != nil && info.Unit != "" && info.Unit == id.Unit {
+			return true
+		}
+	}
+	if w.DesktopFile != "" {
+		if app := ix.Get(strings.TrimSuffix(w.DesktopFile, ".desktop")); app != nil && matchApp(app, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// claim works out which sliders control a stream:
+//   - explicit: app:/proc: targets that match
+//   - otherwise games (for Steam streams), otherwise rest
+//   - focused sliders join in when the stream belongs to the focused window
+//
+// owners excludes focused-only sliders; they're used when a stream first
+// appears so alt-tabbing never changes volumes by itself.
+func claim(targets [][]config.Target, id *Identity, ix Apps, focused bool) (owners, all []int) {
+	var explicit, games, rest, focusers []int
+	for i, ts := range targets {
+		for _, t := range ts {
+			switch t.Kind {
+			case config.App:
+				if matchApp(ix.Get(t.Value), id) {
+					explicit = appendInt(explicit, i)
+				}
+			case config.Proc:
+				if matchProc(t.Value, id) {
+					explicit = appendInt(explicit, i)
+				}
+			case config.Games:
+				games = appendInt(games, i)
+			case config.Rest:
+				rest = appendInt(rest, i)
+			case config.Focused:
+				focusers = appendInt(focusers, i)
+			}
+		}
+	}
+	switch {
+	case len(explicit) > 0:
+		owners = explicit
+	case id.SteamAppID != "" && len(games) > 0:
+		owners = games
+	default:
+		owners = rest
+	}
+	all = append([]int(nil), owners...)
+	if focused {
+		for _, f := range focusers {
+			all = appendInt(all, f)
+		}
+	}
+	return owners, all
+}
+
+func appendInt(list []int, n int) []int {
+	for _, v := range list {
+		if v == n {
+			return list
+		}
+	}
+	return append(list, n)
+}
