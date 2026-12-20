@@ -323,7 +323,7 @@ function renderStreams() {
       : [h("span.empty", {}, "none")];
     body.append(h("tr", {},
       h("td", {}, s.name, s.media && s.media !== s.name ? h("span.kind", {}, " — " + s.media) : null),
-      h("td", {}, s.binary || "—"),
+      h("td", { title: s.exe || "" }, s.binary || "—"),
       h("td", {}, s.pid || "—"),
       h("td", {}, s.steam || "—"),
       h("td.unit", { title: s.unit || "" }, s.unit || "—"),
@@ -395,7 +395,10 @@ function renderPicker() {
   for (const a of list) {
     const t = "app:" + a.id;
     const other = elsewhere(t);
-    const desc = other.length ? `On slider ${other.join(", ")}` : a.steam ? "Steam game" : a.flatpak ? "Flatpak" : "";
+    const desc = other.length ? `On slider ${other.join(", ")}`
+      : a.steam ? "Steam game"
+      : a.id === "steam" || a.flatpak === "com.valvesoftware.Steam" ? "The client only; for games use Steam games"
+      : a.flatpak ? "Flatpak" : "";
     grid.append(h("button.opt" + (mine.includes(t) ? ".on" : ""), { type: "button", title: a.id, onclick: () => toggleTarget(t, a.name) },
       appVisual(a, a.name),
       h("span.txt", {}, h("span.t", {}, a.name), desc ? h("span.d", {}, desc) : null),

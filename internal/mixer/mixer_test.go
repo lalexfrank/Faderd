@@ -302,3 +302,43 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// Chrome's launcher is a wrapper script, so its binary never matches by name;
+// and when Chrome is started from another app (a link in Discord) it inherits
+// that app's desktop unit. Electron apps also call themselves "Chromium".
+func TestChromeAndElectron(t *testing.T) {
+	p := fakeProcs{
+		60: {PID: 60, PPID: 1, Comm: "chrome", ExePath: "/opt/google/chrome/chrome", Unit: "app-discord@3.service"},
+		61: {PID: 61, PPID: 1, Comm: "chrome", ExePath: "/opt/google/chrome/chrome"}, // session-restored: no unit
+		70: {PID: 70, PPID: 1, Comm: "Discord", ExePath: "/opt/discord/Discord", Unit: "app-discord@3.service"},
+	}
+	a := fakeApps{
+		"google-chrome": {ID: "google-chrome", Name: "Google Chrome", Binaries: []string{"google-chrome-stable"}, ExeDirs: []string{"/opt/google/chrome"}},
+		"chromium":      {ID: "chromium", Name: "Chromium", Binaries: []string{"chromium"}, ExeDirs: []string{"/usr/lib/chromium"}},
+		"discord":       {ID: "discord", Name: "Discord", Binaries: []string{"discord"}},
+	}
+	targets := cfgWith(
+		[]string{"app:chromium", "app:google-chrome"},
+		[]string{"app:discord"},
+		[]string{"rest"},
+	).ParsedTargets()
+	cases := []struct {
+		name string
+		s    audio.Stream
+		want string
+	}{
+		{"chrome opened from a Discord link", audio.Stream{Index: 1, AppName: "Google Chrome", Binary: "chrome", PID: 60}, "[0]"},
+		{"chrome without a desktop unit", audio.Stream{Index: 2, AppName: "Google Chrome", Binary: "chrome", PID: 61}, "[0]"},
+		{"discord calling itself Chromium", audio.Stream{Index: 3, AppName: "Chromium", Binary: "Discord", PID: 70}, "[1]"},
+	}
+	for _, c := range cases {
+		owners, _ := claim(targets, identify(c.s, p), a, false)
+		if fmt.Sprint(owners) != c.want {
+			t.Errorf("%s: owners %v, want %s", c.name, owners, c.want)
+		}
+	}
+	// proc: targets may still use the display name shown in the streams panel
+	if !matchProc("Google Chrome", identify(cases[1].s, p)) {
+		t.Error("proc target should match application.name")
+	}
+}

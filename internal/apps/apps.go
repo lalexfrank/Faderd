@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -24,6 +25,7 @@ type App struct {
 	HasIcon    bool     `json:"icon"`
 
 	Binaries []string `json:"-"` // lowercased executable basenames from Exec/TryExec
+	ExeDirs  []string `json:"-"` // real install dirs of the Exec program, e.g. /opt/google/chrome
 	WMClass  string   `json:"-"` // lowercased StartupWMClass
 	IconPath string   `json:"-"`
 }
@@ -219,7 +221,7 @@ func parseDesktop(path, id string) (app *App, hidden bool) {
 			}
 		}
 	}
-	bins, flatpakID, steamID := parseExec(kv["Exec"])
+	bins, flatpakID, steamID, prog := parseExec(kv["Exec"])
 	if a.Flatpak == "" {
 		a.Flatpak = flatpakID
 	}
@@ -232,13 +234,56 @@ func parseDesktop(path, id string) (app *App, hidden bool) {
 	}
 	if a.Flatpak == "" {
 		a.Binaries = bins
+		// Launchers are often symlinks or wrapper scripts (google-chrome-stable
+		// runs /opt/google/chrome/chrome), so also remember where the program
+		// really lives; any process running from there belongs to this app.
+		for _, p := range []string{prog, kv["TryExec"]} {
+			if d := exeDir(p); d != "" {
+				a.ExeDirs = appendUnique(a.ExeDirs, d)
+			}
+		}
 	}
 	return a, false
 }
 
-// parseExec pulls executable names, a Flatpak app id and a Steam AppID out of
-// an Exec= line.
-func parseExec(exec string) (bins []string, flatpakID, steamID string) {
+// exeDir resolves a program (absolute or on PATH) through symlinks and returns
+// its directory, unless that's a shared one like /usr/bin, which would match
+// unrelated programs.
+func exeDir(prog string) string {
+	if prog == "" {
+		return ""
+	}
+	path := prog
+	if !filepath.IsAbs(path) {
+		lp, err := exec.LookPath(prog)
+		if err != nil {
+			return ""
+		}
+		path = lp
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(real)
+	if sharedDirs[dir] {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && (dir == filepath.Join(home, ".local/bin") || dir == filepath.Join(home, "bin")) {
+		return ""
+	}
+	return dir
+}
+
+var sharedDirs = map[string]bool{
+	"/": true, "/bin": true, "/sbin": true, "/usr": true, "/usr/bin": true, "/usr/sbin": true,
+	"/usr/local": true, "/usr/local/bin": true, "/usr/local/sbin": true, "/usr/lib": true,
+	"/usr/lib64": true, "/usr/libexec": true, "/usr/games": true, "/opt": true, "/snap/bin": true,
+}
+
+// parseExec pulls executable names, a Flatpak app id, a Steam AppID and the
+// program itself out of an Exec= line.
+func parseExec(exec string) (bins []string, flatpakID, steamID, prog string) {
 	if m := steamRun.FindStringSubmatch(exec); m != nil {
 		steamID = m[1]
 	}
@@ -251,7 +296,7 @@ func parseExec(exec string) (bins []string, flatpakID, steamID string) {
 		}
 	}
 	if i >= len(toks) {
-		return nil, "", steamID
+		return nil, "", steamID, ""
 	}
 	first := strings.ToLower(filepath.Base(toks[i]))
 	if first == "flatpak" {
@@ -259,17 +304,17 @@ func parseExec(exec string) (bins []string, flatpakID, steamID string) {
 			if toks[j] == "run" {
 				for k := j + 1; k < len(toks); k++ {
 					if !strings.HasPrefix(toks[k], "-") && !strings.HasPrefix(toks[k], "@@") {
-						return nil, toks[k], steamID
+						return nil, toks[k], steamID, ""
 					}
 				}
 			}
 		}
-		return nil, "", steamID
+		return nil, "", steamID, ""
 	}
 	if steamID != "" {
-		return nil, "", steamID // "steam steam://rungameid/N": the binary is the Steam client
+		return nil, "", steamID, "" // "steam steam://rungameid/N": the binary is the Steam client
 	}
-	return []string{first}, "", ""
+	return []string{first}, "", "", toks[i]
 }
 
 func splitArgs(s string) []string {

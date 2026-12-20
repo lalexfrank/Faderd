@@ -27,13 +27,15 @@ type Apps interface {
 // Identity is everything known about who owns a stream.
 type Identity struct {
 	PID        int
-	Names      []string // lowercased binary/app/process names, also without ".exe"
+	Names      []string // lowercased binary and process names, also without ".exe"
+	Display    string   // lowercased application.name, e.g. "google chrome"
+	ExePath    string   // full path of the stream's process
 	Unit       string   // desktop app unit from the cgroup
 	SteamAppID string
 }
 
 func identify(s audio.Stream, p Procs) *Identity {
-	id := &Identity{PID: s.PID}
+	id := &Identity{PID: s.PID, Display: strings.ToLower(strings.TrimSpace(s.AppName))}
 	add := func(n string) {
 		n = strings.ToLower(strings.TrimSpace(n))
 		for _, v := range []string{n, strings.TrimSuffix(n, ".exe")} {
@@ -42,8 +44,9 @@ func identify(s audio.Stream, p Procs) *Identity {
 			}
 		}
 	}
+	// application.name is a display name, and Electron apps all call
+	// themselves "Chromium", so it's kept out of Names (used for app matching)
 	add(s.Binary)
-	add(s.AppName)
 	add(s.AppID)
 	if s.PID > 0 {
 		for _, n := range p.Names(s.PID) {
@@ -51,6 +54,7 @@ func identify(s audio.Stream, p Procs) *Identity {
 		}
 		if info := p.Get(s.PID); info != nil {
 			id.Unit = info.Unit
+			id.ExePath = info.ExePath
 		}
 		id.SteamAppID = p.SteamAppID(s.PID)
 	}
@@ -81,45 +85,64 @@ func unitHasApp(unit, appID string) bool {
 	return false
 }
 
-// matchApp decides whether a stream belongs to an installed app.
-func matchApp(app *apps.App, id *Identity) bool {
+// How sure a match is. A desktop unit match is weak: an app launched from
+// another app (a link opened from Discord starting Chrome) inherits the
+// launcher's unit, so a strong match elsewhere overrides it.
+const (
+	noMatch = iota
+	weakMatch
+	strongMatch
+)
+
+// appMatch decides whether a stream belongs to an installed app.
+func appMatch(app *apps.App, id *Identity) int {
 	if app == nil {
-		return false
+		return noMatch
 	}
 	// Steam games are matched by AppID only, both ways: a game shortcut never
 	// grabs non-game audio, and game audio never falls to the Steam client
 	// (whose cgroup every game inherits).
 	if id.SteamAppID != "" || app.SteamAppID != "" {
-		return id.SteamAppID != "" && id.SteamAppID == app.SteamAppID
+		if id.SteamAppID != "" && id.SteamAppID == app.SteamAppID {
+			return strongMatch
+		}
+		return noMatch
 	}
-	if unitHasApp(id.Unit, app.ID) || (app.Flatpak != "" && unitHasApp(id.Unit, app.Flatpak)) {
-		return true
-	}
-	if app.Flatpak != "" && has(id.Names, strings.ToLower(app.Flatpak)) {
-		return true
+	if app.Flatpak != "" && (has(id.Names, strings.ToLower(app.Flatpak)) || unitHasApp(id.Unit, app.Flatpak)) {
+		return strongMatch // flatpak creates its own app-flatpak-<id> scope
 	}
 	for _, b := range app.Binaries {
 		if has(id.Names, b) {
-			return true
+			return strongMatch
+		}
+	}
+	for _, d := range app.ExeDirs {
+		if id.ExePath != "" && strings.HasPrefix(id.ExePath, d+"/") {
+			return strongMatch
 		}
 	}
 	if app.WMClass != "" && has(id.Names, app.WMClass) {
-		return true
+		return strongMatch
 	}
 	// last segment of reverse-DNS ids: org.kde.elisa -> elisa
 	if i := strings.LastIndexByte(app.ID, '.'); i >= 0 && i+1 < len(app.ID) {
 		if has(id.Names, strings.ToLower(app.ID[i+1:])) {
-			return true
+			return strongMatch
 		}
 	} else if has(id.Names, strings.ToLower(app.ID)) {
-		return true
+		return strongMatch
 	}
-	return false
+	if unitHasApp(id.Unit, app.ID) {
+		return weakMatch
+	}
+	return noMatch
 }
+
+func matchApp(app *apps.App, id *Identity) bool { return appMatch(app, id) != noMatch }
 
 func matchProc(name string, id *Identity) bool {
 	name = strings.TrimSuffix(strings.ToLower(name), ".exe")
-	return name != "" && has(id.Names, name)
+	return name != "" && (has(id.Names, name) || name == id.Display)
 }
 
 var steamAppClass = regexp.MustCompile(`^steam_app_(\d+)$`)
@@ -159,17 +182,20 @@ func matchFocused(w focus.Window, id *Identity, p Procs, ix Apps) bool {
 // owners excludes focused-only sliders; they're used when a stream first
 // appears so alt-tabbing never changes volumes by itself.
 func claim(targets [][]config.Target, id *Identity, ix Apps, focused bool) (owners, all []int) {
-	var explicit, games, rest, focusers []int
+	var strong, weak, games, rest, focusers []int
 	for i, ts := range targets {
 		for _, t := range ts {
 			switch t.Kind {
 			case config.App:
-				if matchApp(ix.Get(t.Value), id) {
-					explicit = appendInt(explicit, i)
+				switch appMatch(ix.Get(t.Value), id) {
+				case strongMatch:
+					strong = appendInt(strong, i)
+				case weakMatch:
+					weak = appendInt(weak, i)
 				}
 			case config.Proc:
 				if matchProc(t.Value, id) {
-					explicit = appendInt(explicit, i)
+					strong = appendInt(strong, i)
 				}
 			case config.Games:
 				games = appendInt(games, i)
@@ -179,6 +205,10 @@ func claim(targets [][]config.Target, id *Identity, ix Apps, focused bool) (owne
 				focusers = appendInt(focusers, i)
 			}
 		}
+	}
+	explicit := strong
+	if len(explicit) == 0 {
+		explicit = weak
 	}
 	switch {
 	case len(explicit) > 0:

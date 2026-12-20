@@ -18,6 +18,7 @@ type Info struct {
 	PPID       int
 	Comm       string   // kernel name, max 15 chars
 	Exe        string   // basename of the executable
+	ExePath    string   // full path of the executable
 	Args       []string // command line
 	Unit       string   // desktop app unit, unescaped, e.g. "app-org.kde.kate@a1.service"
 	SteamAppID string   // from SteamAppId/SteamGameId in the environment
@@ -84,7 +85,8 @@ func (r *Reader) read(pid int) *Info {
 		info.PPID, _ = strconv.Atoi(fields[1])
 	}
 	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
-		info.Exe = filepath.Base(strings.TrimSuffix(exe, " (deleted)"))
+		info.ExePath = strings.TrimSuffix(exe, " (deleted)")
+		info.Exe = filepath.Base(info.ExePath)
 	}
 	if cmd, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
 		for _, a := range bytes.Split(bytes.TrimRight(cmd, "\x00"), []byte{0}) {

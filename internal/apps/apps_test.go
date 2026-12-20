@@ -75,9 +75,26 @@ func TestParseExec(t *testing.T) {
 		{`/usr/bin/discord`, "", "", []string{"discord"}},
 	}
 	for _, c := range cases {
-		bins, fp, st := parseExec(c.exec)
+		bins, fp, st, _ := parseExec(c.exec)
 		if fp != c.flatpak || st != c.steam || !reflect.DeepEqual(bins, c.bins) {
 			t.Errorf("parseExec(%q) = %v %q %q", c.exec, bins, fp, st)
 		}
+	}
+}
+
+func TestExeDirs(t *testing.T) {
+	root := t.TempDir()
+	chromeDir := filepath.Join(root, "opt/google/chrome")
+	write(t, filepath.Join(chromeDir, "google-chrome"), "#!/bin/bash\nexec chrome")
+	os.MkdirAll(filepath.Join(root, "usr/bin"), 0o755)
+	os.Symlink(filepath.Join(chromeDir, "google-chrome"), filepath.Join(root, "usr/bin/google-chrome-stable"))
+	write(t, root+"/share/applications/google-chrome.desktop", "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec="+root+"/usr/bin/google-chrome-stable %U\nCategories=Network;WebBrowser;\n")
+	write(t, root+"/share/applications/shell.desktop", "[Desktop Entry]\nType=Application\nName=Shell\nExec=sh -c true\n")
+	ix := NewIndex([]string{root + "/share"})
+	if got := ix.Get("google-chrome").ExeDirs; !reflect.DeepEqual(got, []string{chromeDir}) {
+		t.Errorf("chrome ExeDirs = %v, want [%s]", got, chromeDir)
+	}
+	if got := ix.Get("shell").ExeDirs; len(got) != 0 {
+		t.Errorf("programs in /usr/bin must not get an exe dir, got %v", got)
 	}
 }

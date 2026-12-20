@@ -36,6 +36,7 @@ type SliderState struct {
 // StreamState is one stream for the UI.
 type StreamState struct {
 	audio.Stream
+	Exe     string `json:"exe,omitempty"`
 	Unit    string `json:"unit,omitempty"`
 	Steam   string `json:"steam,omitempty"`
 	Sliders []int  `json:"sliders"`
@@ -376,7 +377,7 @@ func (m *Mixer) Snapshot() Snapshot {
 	sort.Slice(idxs, func(a, b int) bool { return idxs[a] < idxs[b] })
 	for _, idx := range idxs {
 		e := m.streams[idx]
-		ss := StreamState{Stream: e.s, Unit: e.id.Unit, Steam: e.id.SteamAppID, Sliders: append([]int{}, e.all...), Focused: e.focus}
+		ss := StreamState{Stream: e.s, Exe: e.id.ExePath, Unit: e.id.Unit, Steam: e.id.SteamAppID, Sliders: append([]int{}, e.all...), Focused: e.focus}
 		snap.Streams = append(snap.Streams, ss)
 		for _, sl := range e.all {
 			if sl < n && !hasStr(snap.Sliders[sl].Controls, e.s.Name) {
