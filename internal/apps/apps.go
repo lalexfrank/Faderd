@@ -238,7 +238,7 @@ func parseDesktop(path, id string) (app *App, hidden bool) {
 		// runs /opt/google/chrome/chrome), so also remember where the program
 		// really lives; any process running from there belongs to this app.
 		for _, p := range []string{prog, kv["TryExec"]} {
-			if d := exeDir(p); d != "" {
+			for _, d := range exeDirs(p) {
 				a.ExeDirs = appendUnique(a.ExeDirs, d)
 			}
 		}
@@ -246,33 +246,67 @@ func parseDesktop(path, id string) (app *App, hidden bool) {
 	return a, false
 }
 
-// exeDir resolves a program (absolute or on PATH) through symlinks and returns
-// its directory, unless that's a shared one like /usr/bin, which would match
-// unrelated programs.
-func exeDir(prog string) string {
+// exeDirs resolves a program (absolute or on PATH) through symlinks and
+// returns the directories it really runs from. A small launcher script is
+// followed through its "exec /absolute/path" line too: the AUR google-chrome
+// package's /usr/bin/google-chrome-stable runs /opt/google/chrome/google-chrome.
+// Shared directories like /usr/bin are left out, since they'd match unrelated
+// programs.
+func exeDirs(prog string) []string {
 	if prog == "" {
-		return ""
+		return nil
 	}
 	path := prog
 	if !filepath.IsAbs(path) {
 		lp, err := exec.LookPath(prog)
 		if err != nil {
-			return ""
+			return nil
 		}
 		path = lp
 	}
-	real, err := filepath.EvalSymlinks(path)
+	var out []string
+	for hop := 0; hop < 3 && path != ""; hop++ {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			break
+		}
+		if d := filepath.Dir(real); !isShared(d) {
+			out = appendUnique(out, d)
+		}
+		path = scriptExecTarget(real)
+	}
+	return out
+}
+
+var execLine = regexp.MustCompile(`(?m)^[ \t]*exec[ \t]+(?:-a[ \t]+\S+[ \t]+)?["']?(/[^\s"'$;|&]+)`)
+
+// scriptExecTarget returns the absolute program a shell script execs, if any.
+func scriptExecTarget(path string) string {
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Dir(real)
-	if sharedDirs[dir] {
+	defer f.Close()
+	buf := make([]byte, 16*1024)
+	n, _ := f.Read(buf)
+	buf = buf[:n]
+	if !strings.HasPrefix(string(buf), "#!") {
 		return ""
+	}
+	if m := execLine.FindSubmatch(buf); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+func isShared(dir string) bool {
+	if sharedDirs[dir] {
+		return true
 	}
 	if home, err := os.UserHomeDir(); err == nil && (dir == filepath.Join(home, ".local/bin") || dir == filepath.Join(home, "bin")) {
-		return ""
+		return true
 	}
-	return dir
+	return false
 }
 
 var sharedDirs = map[string]bool{

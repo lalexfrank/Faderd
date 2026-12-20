@@ -135,8 +135,15 @@ func appMatch(app *apps.App, id *Identity) int {
 	if unitHasApp(id.Unit, app.ID) {
 		return weakMatch
 	}
+	// The app's own name for its stream, e.g. "Google Chrome". Weak, and never
+	// for the generic names every Electron app uses.
+	if id.Display != "" && !genericDisplay[id.Display] && id.Display == strings.ToLower(app.Name) {
+		return weakMatch
+	}
 	return noMatch
 }
+
+var genericDisplay = map[string]bool{"chromium": true, "electron": true, "webrtc voiceengine": true}
 
 func matchApp(app *apps.App, id *Identity) bool { return appMatch(app, id) != noMatch }
 

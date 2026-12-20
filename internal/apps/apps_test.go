@@ -94,6 +94,14 @@ func TestExeDirs(t *testing.T) {
 	if got := ix.Get("google-chrome").ExeDirs; !reflect.DeepEqual(got, []string{chromeDir}) {
 		t.Errorf("chrome ExeDirs = %v, want [%s]", got, chromeDir)
 	}
+	// the AUR package's launcher is a wrapper script, not a symlink
+	write(t, filepath.Join(root, "usr/local/aur/google-chrome-stable"), "#!/bin/bash\n# Launch\nexec "+chromeDir+"/google-chrome $CHROME_USER_FLAGS \"$@\"\n")
+	os.Chmod(filepath.Join(root, "usr/local/aur/google-chrome-stable"), 0o755)
+	write(t, root+"/share/applications/chrome-aur.desktop", "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec="+root+"/usr/local/aur/google-chrome-stable %U\n")
+	ix.Rescan()
+	if got := ix.Get("chrome-aur").ExeDirs; len(got) == 0 || got[len(got)-1] != chromeDir {
+		t.Errorf("wrapper script ExeDirs = %v, want to end with %s", got, chromeDir)
+	}
 	if got := ix.Get("shell").ExeDirs; len(got) != 0 {
 		t.Errorf("programs in /usr/bin must not get an exe dir, got %v", got)
 	}

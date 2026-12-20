@@ -337,6 +337,22 @@ func TestChromeAndElectron(t *testing.T) {
 			t.Errorf("%s: owners %v, want %s", c.name, owners, c.want)
 		}
 	}
+	// Plasma launched Chrome as com.google.Chrome while the picked app is
+	// google-chrome.desktop: the install dir still matches
+	p[62] = &procinfo.Info{PID: 62, PPID: 1, Comm: "chrome", ExePath: "/opt/google/chrome/chrome", Unit: "app-com.google.Chrome-2731.scope"}
+	if owners, _ := claim(targets, identify(audio.Stream{Index: 4, AppName: "Google Chrome", Binary: "chrome", PID: 62}, p), a, false); fmt.Sprint(owners) != "[0]" {
+		t.Errorf("chrome with com.google.Chrome unit: owners %v", owners)
+	}
+	// with no install dir known, the exact app name is a weak fallback...
+	a["google-chrome"] = &apps.App{ID: "google-chrome", Name: "Google Chrome", Binaries: []string{"google-chrome-stable"}}
+	if owners, _ := claim(targets, identify(audio.Stream{Index: 4, AppName: "Google Chrome", Binary: "chrome", PID: 62}, p), a, false); fmt.Sprint(owners) != "[0]" {
+		t.Errorf("chrome by app name: owners %v", owners)
+	}
+	// ...but "Chromium" from an Electron app doesn't count
+	if owners, _ := claim(targets, identify(audio.Stream{Index: 5, AppName: "Chromium", Binary: "obsidian", PID: 999}, p), a, false); fmt.Sprint(owners) != "[2]" {
+		t.Errorf("electron app: owners %v, want rest", owners)
+	}
+
 	// proc: targets may still use the display name shown in the streams panel
 	if !matchProc("Google Chrome", identify(cases[1].s, p)) {
 		t.Error("proc target should match application.name")
